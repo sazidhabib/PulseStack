@@ -4,15 +4,26 @@ import { NotFoundError } from '@pulsestack/shared';
 export class IncidentService {
   async listIncidents(
     scope: TenantScope,
-    options: { page?: number; limit?: number; status?: 'open' | 'resolved' } = {}
+    options: { page?: number; limit?: number; status?: 'open' | 'resolved'; monitorId?: string } = {}
   ) {
     const page = options.page || 1;
     const limit = options.limit || 20;
     const offset = (page - 1) * limit;
 
+    const findOptions = {
+      limit,
+      offset,
+      status: options.status,
+      ...(options.monitorId ? { monitorId: options.monitorId } : {}),
+    };
+    const countOptions = {
+      status: options.status,
+      ...(options.monitorId ? { monitorId: options.monitorId } : {}),
+    };
+
     const [incidents, total] = await Promise.all([
-      scope.incidents.findAll({ limit, offset, status: options.status }),
-      scope.incidents.count({ status: options.status }),
+      scope.incidents.findAll(findOptions),
+      scope.incidents.count(countOptions),
     ]);
 
     return {

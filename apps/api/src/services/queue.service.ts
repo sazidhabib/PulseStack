@@ -20,6 +20,9 @@ export class QueueService {
         maxRetriesPerRequest: null,
         lazyConnect: true,
       });
+      this.redisConnection.on('error', (err) => {
+        console.warn('[QueueService] Redis connection error:', err.message);
+      });
 
       this.healthCheckQueue = new Queue<HealthCheckJobData>(QUEUE_NAMES.HEALTH_CHECK, {
         connection: this.redisConnection,
@@ -56,6 +59,7 @@ export class QueueService {
         jobId: `monitor:${monitor.id}`,
         repeat: {
           every: Math.max(10, monitor.intervalSeconds) * 1000,
+          immediately: true,
         },
       }
     );

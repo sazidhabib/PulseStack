@@ -312,16 +312,58 @@ function getScenarioGraph(
   return { nodes, edges };
 }
 
-export function TelemetryCanvas() {
+export interface TelemetryCanvasProps {
+  /** Optional externally driven scenario (e.g., from scroll-synced hero showcase) */
+  controlledScenario?: SimulationScenario;
+  /** Optional normalized 0..1 progress across the 3 hero scroll stages */
+  scrollProgress?: number;
+  /** Callback when user clicks a scenario tab */
+  onRequestScenario?: (scenario: SimulationScenario) => void;
+}
+
+export function TelemetryCanvas({
+  controlledScenario,
+  scrollProgress,
+  onRequestScenario,
+}: TelemetryCanvasProps = {}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const [scenario, setScenario] = useState<SimulationScenario>('healthy');
-  const [isOutageActive, setIsOutageActive] = useState(false);
+  const [internalScenario, setInternalScenario] = useState<SimulationScenario>('healthy');
+  const [outageOverride, setOutageOverride] = useState<{
+    base: SimulationScenario;
+    value: boolean;
+  } | null>(null);
   const [isPaused, setIsPaused] = useState(false);
   const prefersReducedMotion = usePrefersReducedMotion();
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
-  const [selectedNodeId, setSelectedNodeId] = useState<string>('worker');
+  const [selectedNodeState, setSelectedNodeState] = useState<{
+    base: SimulationScenario;
+    id: string;
+  } | null>(null);
+
+  const baseScenario = controlledScenario ?? internalScenario;
+  const activeOutageOverride =
+    outageOverride && outageOverride.base === baseScenario ? outageOverride.value : null;
+
+  const scenario: SimulationScenario =
+    activeOutageOverride === true && baseScenario === 'healthy'
+      ? 'outage'
+      : activeOutageOverride === false && baseScenario === 'outage'
+        ? 'healthy'
+        : baseScenario;
+  const isOutageActive = scenario === 'outage';
+
+  const defaultNodeId =
+    scenario === 'isolation'
+      ? 'bullmq'
+      : scenario === 'outage'
+        ? 'payments-api'
+        : 'worker';
+  const selectedNodeId =
+    selectedNodeState && selectedNodeState.base === baseScenario
+      ? selectedNodeState.id
+      : defaultNodeId;
 
   const packetsRef = useRef<Packet[]>([]);
   const ripplesRef = useRef<Ripple[]>([]);
@@ -332,9 +374,8 @@ export function TelemetryCanvas() {
   const isVisibleRef = useRef(true);
   const isTabVisibleRef = useRef(true);
 
-  const effectiveOutage = scenario === 'outage' || (scenario === 'healthy' && isOutageActive);
-  const effectiveScenario: SimulationScenario =
-    scenario === 'isolation' ? 'isolation' : effectiveOutage ? 'outage' : 'healthy';
+  const effectiveOutage = scenario === 'outage';
+  const effectiveScenario: SimulationScenario = scenario;
 
   const { nodes } = getScenarioGraph(scenario, isOutageActive);
   const activeInspectId = hoveredNodeId ?? selectedNodeId;
@@ -722,43 +763,45 @@ export function TelemetryCanvas() {
     const hit = findHitNode(e.clientX, e.clientY);
     if (!hit) return;
 
-    setSelectedNodeId(hit.id);
+    setSelectedNodeState({ base: baseScenario, id: hit.id });
     if (hit.interactiveToggle) {
-      if (scenario === 'outage') {
-        setScenario('healthy');
-        setIsOutageActive(false);
-      } else {
-        setIsOutageActive((prev) => !prev);
-      }
+      setOutageOverride({ base: baseScenario, value: !effectiveOutage });
     }
   };
 
   const handleScenarioSelect = (next: SimulationScenario) => {
-    setScenario(next);
-    setIsOutageActive(next === 'outage');
-    if (next === 'isolation') {
-      setSelectedNodeId('bullmq');
-    } else if (next === 'outage') {
-      setSelectedNodeId('payments-api');
+    setOutageOverride(null);
+    if (onRequestScenario) {
+      onRequestScenario(next);
     } else {
-      setSelectedNodeId('worker');
+      setInternalScenario(next);
     }
+    setSelectedNodeState({
+      base: next,
+      id: next === 'isolation' ? 'bullmq' : next === 'outage' ? 'payments-api' : 'worker',
+    });
   };
 
   const handleToggleOutageButton = () => {
     if (scenario === 'isolation') {
-      setScenario('outage');
-      setIsOutageActive(true);
-      setSelectedNodeId('payments-api');
+      handleScenarioSelect('outage');
+      return;
+    }
+    if (controlledScenario !== undefined) {
+      const nextOutage = !effectiveOutage;
+      setOutageOverride({ base: baseScenario, value: nextOutage });
+      if (nextOutage) {
+        setSelectedNodeState({ base: baseScenario, id: 'payments-api' });
+      }
       return;
     }
     if (effectiveOutage) {
-      setScenario('healthy');
-      setIsOutageActive(false);
+      setInternalScenario('healthy');
+      setOutageOverride(null);
     } else {
-      setScenario('outage');
-      setIsOutageActive(true);
-      setSelectedNodeId('payments-api');
+      setInternalScenario('outage');
+      setOutageOverride(null);
+      setSelectedNodeState({ base: 'outage', id: 'payments-api' });
     }
   };
 
@@ -821,39 +864,62 @@ export function TelemetryCanvas() {
       </div>
 
       {/* Scenario Switcher Tabs */}
-      <div
-        className="flex flex-wrap items-center gap-1.5 px-4 pt-3 pb-1"
-        role="tablist"
-        aria-label="Interactive pipeline scenarios"
-      >
-        {(
-          [
-            { id: 'healthy', label: 'Healthy Stream', icon: Activity },
-            { id: 'outage', label: 'Outage & Alerting', icon: Zap },
-            { id: 'isolation', label: 'Tenant Isolation', icon: Shield },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = effectiveScenario === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => handleScenarioSelect(tab.id)}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
-                active
-                  ? 'bg-indigo-600/25 text-indigo-300 border border-indigo-500/40'
-                  : 'text-slate-400 border border-transparent hover:text-slate-200 hover:bg-slate-800/70'
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {tab.label}
-            </button>
-          );
-        })}
+      <div className="px-4 pt-3 pb-1 space-y-2">
+        <div
+          className="flex flex-wrap items-center justify-between gap-2"
+          role="tablist"
+          aria-label="Interactive pipeline scenarios"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'healthy', step: '01', label: 'Healthy Stream', icon: Activity },
+                { id: 'outage', step: '02', label: 'Outage & Alerting', icon: Zap },
+                { id: 'isolation', step: '03', label: 'Tenant Isolation', icon: Shield },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = effectiveScenario === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleScenarioSelect(tab.id)}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
+                    active
+                      ? 'bg-indigo-600/25 text-indigo-300 border border-indigo-500/40'
+                      : 'text-slate-400 border border-transparent hover:text-slate-200 hover:bg-slate-800/70'
+                  )}
+                >
+                  <span className="font-mono text-[10px] opacity-75">{tab.step}</span>
+                  <Icon className="h-3.5 w-3.5" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {typeof scrollProgress === 'number' && (
+            <span className="text-[10px] font-mono text-slate-400 hidden sm:inline">
+              Scroll {effectiveScenario === 'healthy' ? '1' : effectiveScenario === 'outage' ? '2' : '3'}/3
+            </span>
+          )}
+        </div>
+
+        {typeof scrollProgress === 'number' && (
+          <div
+            aria-hidden="true"
+            className="h-1 w-full rounded-full bg-slate-800/90 overflow-hidden"
+          >
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-rose-400 to-cyan-400 transition-[width] duration-75"
+              style={{ width: `${Math.max(8, Math.round(scrollProgress * 100))}%` }}
+            />
+          </div>
+        )}
       </div>
 
       {/* 2D Canvas Stage */}

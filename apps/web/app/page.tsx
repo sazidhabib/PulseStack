@@ -1,9 +1,8 @@
 import React from 'react';
 import Link from 'next/link';
-import { Activity, ArrowDown, CheckCircle2, ShieldCheck, Zap } from 'lucide-react';
+import { Activity } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { DemoLaunchButton } from '@/components/home/demo-launch-button';
-import { TelemetryCanvas } from '@/components/home/telemetry-canvas';
+import { HeroScrollShowcase } from '@/components/home/hero-scroll-showcase';
 import {
   BenefitsSection,
   ProblemSolutionSection,
@@ -65,77 +64,9 @@ export default function Home() {
         </div>
       </header>
 
-      {/* Hero + Interactive 2D Canvas Stage */}
+      {/* Hero + Interactive 2D Canvas Stage (Scroll 1 -> 2 -> 3) */}
       <main className="relative z-10 flex-1">
-        <section className="max-w-6xl mx-auto w-full px-6 pt-12 pb-16 lg:pt-16 lg:pb-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
-            {/* Left: Clear Purpose & Action CTAs */}
-            <div className="lg:col-span-5 flex flex-col items-start gap-6 text-left">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/25 shadow-sm">
-                <span className="flex h-2 w-2 relative">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-                </span>
-                Multi-Tenant Uptime &amp; Job Telemetry
-              </div>
-
-              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.12]">
-                Catch API Outages in Seconds —{' '}
-                <span className="bg-gradient-to-r from-indigo-400 via-indigo-300 to-cyan-400 bg-clip-text text-transparent">
-                  Before Users Notice
-                </span>
-              </h1>
-
-              <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-                PulseStack automatically pings your critical endpoints in the background, streams live response latencies over WebSockets, logs incidents the moment a service degrades, and dispatches cryptographically signed webhooks.
-              </p>
-
-              {/* Quick Clarity Bullets */}
-              <ul className="space-y-2 text-xs sm:text-sm text-slate-400">
-                <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400 flex-shrink-0" />
-                  <span>Scheduled BullMQ workers check endpoints every 60s–900s</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <Zap className="h-4 w-4 text-indigo-400 flex-shrink-0" />
-                  <span>Sub-second WebSocket updates with zero manual refreshing</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-cyan-400 flex-shrink-0" />
-                  <span>Row-level orgId isolation &amp; HMAC-SHA256 webhook alerts</span>
-                </li>
-              </ul>
-
-              {/* Action CTAs */}
-              <div className="flex flex-wrap gap-3 items-center pt-1">
-                <DemoLaunchButton className="bg-gradient-to-r from-indigo-600 to-indigo-500 font-bold shadow-xl shadow-indigo-600/30 hover:from-indigo-500 hover:to-indigo-400 text-white px-7" />
-
-                <Link href="/register">
-                  <Button
-                    size="lg"
-                    variant="outline"
-                    className="border-slate-700 bg-slate-900/60 font-semibold hover:bg-slate-800"
-                  >
-                    Create Organization
-                  </Button>
-                </Link>
-              </div>
-
-              <a
-                href="#problem-solution"
-                className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-indigo-300 transition-colors"
-              >
-                <ArrowDown className="h-3.5 w-3.5" />
-                See what problem PulseStack solves &amp; how it works
-              </a>
-            </div>
-
-            {/* Right: Interactive 2D Canvas Pipeline Simulator */}
-            <div className="lg:col-span-7 w-full">
-              <TelemetryCanvas />
-            </div>
-          </div>
-        </section>
+        <HeroScrollShowcase />
 
         {/* Problem vs Solution */}
         <ProblemSolutionSection />

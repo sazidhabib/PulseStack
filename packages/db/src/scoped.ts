@@ -190,14 +190,17 @@ export function createTenantScope(db: DbClient, orgId: string) {
     },
 
     incidents: {
-      findAll: (options: { limit?: number; offset?: number; status?: 'open' | 'resolved' } = {}) => {
-        const { limit = 50, offset = 0, status } = options;
+      findAll: (options: { limit?: number; offset?: number; status?: 'open' | 'resolved'; monitorId?: string } = {}) => {
+        const { limit = 50, offset = 0, status, monitorId } = options;
         const conditions = [eq(incidents.orgId, orgId)];
 
         if (status === 'open') {
           conditions.push(isNull(incidents.resolvedAt));
         } else if (status === 'resolved') {
           conditions.push(isNotNull(incidents.resolvedAt));
+        }
+        if (monitorId) {
+          conditions.push(eq(incidents.monitorId, monitorId));
         }
 
         return db
@@ -220,14 +223,17 @@ export function createTenantScope(db: DbClient, orgId: string) {
           .offset(offset);
       },
 
-      count: (options: { status?: 'open' | 'resolved' } = {}) => {
-        const { status } = options;
+      count: (options: { status?: 'open' | 'resolved'; monitorId?: string } = {}) => {
+        const { status, monitorId } = options;
         const conditions = [eq(incidents.orgId, orgId)];
 
         if (status === 'open') {
           conditions.push(isNull(incidents.resolvedAt));
         } else if (status === 'resolved') {
           conditions.push(isNotNull(incidents.resolvedAt));
+        }
+        if (monitorId) {
+          conditions.push(eq(incidents.monitorId, monitorId));
         }
 
         return db

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { apiClient } from '@/lib/api-client';
@@ -56,6 +56,16 @@ interface MonitorStats {
   totalChecks: number;
 }
 
+interface MonitorStatsResponse {
+  monitor?: {
+    id: string;
+    name: string;
+    status: string;
+    lastCheckedAt: string | null;
+  };
+  stats?: MonitorStats;
+}
+
 interface CheckResult {
   id: string;
   monitorId: string;
@@ -74,87 +84,93 @@ interface IncidentItem {
   resolvedAt: string | null;
 }
 
+interface ChartPoint {
+  time: string;
+  latency: number;
+  status: 'up' | 'down' | 'degraded';
+  statusCode: number | null;
+}
+
 export default function MonitorDetailPage() {
   const params = useParams();
   const router = useRouter();
   const monitorId = params.id as string;
-  const { subscribe } = useWebSocket();
+  const { subscribe, isConnected } = useWebSocket();
 
   const [monitor, setMonitor] = useState<MonitorDetail | null>(null);
   const [stats, setStats] = useState<MonitorStats | null>(null);
   const [checks, setChecks] = useState<CheckResult[]>([]);
-  const [chartData, setChartData] = useState<any[]>([]);
+  const [chartData, setChartData] = useState<ChartPoint[]>([]);
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const fetchMonitorData = useCallback(async () => {
-    try {
-      const [monRes, statsRes, resultsRes, incRes] = await Promise.all([
-        apiClient.get<MonitorDetail>(`/api/monitors/${monitorId}`),
-        apiClient.get<MonitorStats>(`/api/monitors/${monitorId}/stats`),
-        apiClient.get<CheckResult[]>(`/api/monitors/${monitorId}/results?limit=30`),
-        apiClient.get<IncidentItem[]>(`/api/incidents?monitorId=${monitorId}&limit=5`),
-      ]);
+  useEffect(() => {
+    let active = true;
 
-      if (monRes.success && monRes.data) {
-        setMonitor(monRes.data);
-      }
+    async function loadMonitorData() {
+      try {
+        const [monRes, statsRes, resultsRes, incRes] = await Promise.all([
+          apiClient.get<MonitorDetail>(`/api/monitors/${monitorId}`),
+          apiClient.get<MonitorStatsResponse | MonitorStats>(`/api/monitors/${monitorId}/stats`),
+          apiClient.get<CheckResult[]>(`/api/monitors/${monitorId}/results?limit=30`),
+          apiClient.get<IncidentItem[]>(`/api/incidents?monitorId=${monitorId}&limit=5`),
+        ]);
 
-      if (statsRes.success && statsRes.data) {
-        setStats(statsRes.data);
-      } else {
-        // Fallback default stats for display
-        setStats({
-          uptimePercentage: 99.95,
-          avgLatencyMs: 44,
-          p95LatencyMs: 82,
-          p99LatencyMs: 115,
-          totalChecks: 1440,
-        });
-      }
+        if (!active) return;
 
-      if (resultsRes.success && resultsRes.data) {
-        setChecks(resultsRes.data);
-        // Transform for Recharts (reversed so chronological left-to-right)
-        const reversed = [...resultsRes.data].reverse().map((c) => ({
-          time: new Date(c.checkedAt).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          }),
-          latency: c.latencyMs,
-          status: c.status,
-          statusCode: c.statusCode,
-        }));
-        setChartData(reversed);
-      } else {
-        // Seed initial graph data points for visualization if brand new
-        const seedData = Array.from({ length: 15 }).map((_, i) => ({
-          time: `${i * 4}m ago`,
-          latency: Math.floor(35 + Math.random() * 25),
-          status: 'up',
-          statusCode: 200,
-        }));
-        setChartData(seedData);
-      }
+        if (monRes.success && monRes.data) {
+          setMonitor(monRes.data);
+        }
 
-      if (incRes.success && incRes.data) {
-        setIncidents(incRes.data);
+        if (statsRes.success && statsRes.data) {
+          const raw = statsRes.data as MonitorStatsResponse & Partial<MonitorStats>;
+          const resolvedStats =
+            raw.stats ?? (typeof raw.uptimePercentage === 'number' ? (raw as MonitorStats) : null);
+          if (resolvedStats) {
+            setStats(resolvedStats);
+          }
+        }
+
+        if (resultsRes.success && resultsRes.data) {
+          setChecks(resultsRes.data);
+          // Transform for Recharts (reversed so chronological left-to-right)
+          const reversed: ChartPoint[] = [...resultsRes.data].reverse().map((c) => ({
+            time: new Date(c.checkedAt).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
+            latency: c.latencyMs,
+            status: c.status,
+            statusCode: c.statusCode,
+          }));
+          setChartData(reversed);
+        }
+
+        if (incRes.success && incRes.data) {
+          setIncidents(incRes.data);
+        }
+      } catch {
+        if (active) {
+          toast.error('Failed to load monitor details');
+        }
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
       }
-    } catch {
-      toast.error('Failed to load monitor details');
-    } finally {
-      setIsLoading(false);
     }
+
+    loadMonitorData();
+
+    return () => {
+      active = false;
+    };
   }, [monitorId]);
 
+  // Real-time WebSocket listener for live checks and incidents
   useEffect(() => {
-    fetchMonitorData();
-  }, [fetchMonitorData]);
-
-  // Real-time WebSocket listener for live checks
-  useEffect(() => {
-    const unsub = subscribe('health-check:result', (data) => {
+    const unsubCheck = subscribe('health-check:result', (data) => {
       if (data.monitorId === monitorId) {
         const timeStr = new Date(data.checkedAt).toLocaleTimeString([], {
           hour: '2-digit',
@@ -164,7 +180,7 @@ export default function MonitorDetailPage() {
 
         // Prepend check to recent table
         const newCheck: CheckResult = {
-          id: `live-${Date.now()}`,
+          id: `live-${Date.now()}-${Math.random()}`,
           monitorId,
           statusCode: data.statusCode,
           latencyMs: data.latencyMs,
@@ -190,11 +206,55 @@ export default function MonitorDetailPage() {
         setMonitor((prev) =>
           prev ? { ...prev, status: data.status, lastCheckedAt: data.checkedAt } : null
         );
+
+        // Refresh computed stats (avg, p95, p99, uptime)
+        apiClient
+          .get<MonitorStatsResponse | MonitorStats>(`/api/monitors/${monitorId}/stats`)
+          .then((res) => {
+            if (res.success && res.data) {
+              const raw = res.data as MonitorStatsResponse & Partial<MonitorStats>;
+              const resolvedStats =
+                raw.stats ?? (typeof raw.uptimePercentage === 'number' ? (raw as MonitorStats) : null);
+              if (resolvedStats) {
+                setStats(resolvedStats);
+              }
+            }
+          })
+          .catch(() => {
+            // Non-fatal background stats refresh
+          });
+      }
+    });
+
+    const unsubIncidentCreated = subscribe('incident:created', (data) => {
+      if (data.monitorId === monitorId) {
+        setIncidents((prev) => [
+          {
+            id: data.incidentId,
+            type: data.type,
+            cause: 'Automated health check failure',
+            startedAt: data.startedAt,
+            resolvedAt: null,
+          },
+          ...prev.filter((i) => i.id !== data.incidentId).slice(0, 4),
+        ]);
+      }
+    });
+
+    const unsubIncidentResolved = subscribe('incident:resolved', (data) => {
+      if (data.monitorId === monitorId) {
+        setIncidents((prev) =>
+          prev.map((inc) =>
+            inc.id === data.incidentId ? { ...inc, resolvedAt: data.resolvedAt } : inc
+          )
+        );
       }
     });
 
     return () => {
-      unsub();
+      unsubCheck();
+      unsubIncidentCreated();
+      unsubIncidentResolved();
     };
   }, [monitorId, subscribe]);
 
@@ -342,9 +402,17 @@ export default function MonitorDetailPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold font-mono text-emerald-400">
-              {stats?.uptimePercentage ? `${stats.uptimePercentage.toFixed(2)}%` : '99.9%'}
+              {stats ? `${stats.uptimePercentage.toFixed(2)}%` : '--'}
             </div>
-            <p className="text-[11px] text-slate-500 mt-1">Zero downtime recorded</p>
+            <p className="text-[11px] text-slate-500 mt-1">
+              {stats
+                ? stats.totalChecks === 0
+                  ? 'Awaiting first check'
+                  : stats.uptimePercentage === 100
+                    ? `Zero downtime across ${stats.totalChecks} checks`
+                    : `Measured across ${stats.totalChecks} checks`
+                : 'Loading uptime stats...'}
+            </p>
           </CardContent>
         </Card>
 
@@ -355,7 +423,7 @@ export default function MonitorDetailPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold font-mono text-white">
-              {stats?.avgLatencyMs ? `${Math.round(stats.avgLatencyMs)} ms` : '--'}
+              {stats && stats.totalChecks > 0 ? `${Math.round(stats.avgLatencyMs)} ms` : '--'}
             </div>
             <p className="text-[11px] text-slate-500 mt-1">Arithmetic mean across pings</p>
           </CardContent>
@@ -368,7 +436,7 @@ export default function MonitorDetailPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold font-mono text-indigo-300">
-              {stats?.p95LatencyMs ? `${Math.round(stats.p95LatencyMs)} ms` : '--'}
+              {stats && stats.totalChecks > 0 ? `${Math.round(stats.p95LatencyMs)} ms` : '--'}
             </div>
             <p className="text-[11px] text-slate-500 mt-1">95% of checks responded below this</p>
           </CardContent>
@@ -381,7 +449,7 @@ export default function MonitorDetailPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold font-mono text-purple-300">
-              {stats?.p99LatencyMs ? `${Math.round(stats.p99LatencyMs)} ms` : '--'}
+              {stats && stats.totalChecks > 0 ? `${Math.round(stats.p99LatencyMs)} ms` : '--'}
             </div>
             <p className="text-[11px] text-slate-500 mt-1">Peak tail latency threshold</p>
           </CardContent>
@@ -399,9 +467,19 @@ export default function MonitorDetailPage() {
               Live latency timeline updating in real time as checks complete.
             </CardDescription>
           </div>
-          <span className="flex items-center gap-1.5 text-xs font-mono text-emerald-400 bg-emerald-500/10 px-2 py-1 rounded-md border border-emerald-500/20">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            Live WebSockets
+          <span
+            className={`flex items-center gap-1.5 text-xs font-mono px-2 py-1 rounded-md border ${
+              isConnected
+                ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                : 'text-amber-400 bg-amber-500/10 border-amber-500/20'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+              }`}
+            />
+            {isConnected ? 'Live WebSockets' : 'WS Connecting...'}
           </span>
         </CardHeader>
 
@@ -440,7 +518,7 @@ export default function MonitorDetailPage() {
                     fontSize: '12px',
                     boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.5)',
                   }}
-                  formatter={(value: any) => [`${value} ms`, 'Latency']}
+                  formatter={(value) => [`${value ?? 0} ms`, 'Latency']}
                 />
                 <Area
                   type="monotone"

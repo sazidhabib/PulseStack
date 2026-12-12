@@ -110,7 +110,9 @@ export default function DashboardOverviewPage() {
     const unsubStatus = subscribe('monitor:status-changed', (data) => {
       setMonitors((prev) =>
         prev.map((m) =>
-          m.id === data.monitorId ? { ...m, status: data.to } : m
+          m.id === data.monitorId
+            ? { ...m, status: data.to as MonitorSummary['status'] }
+            : m
         )
       );
     });

@@ -9,11 +9,13 @@ export class IncidentController {
       const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
       const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
       const status = req.query.status as 'open' | 'resolved' | undefined;
+      const monitorId = req.query.monitorId as string | undefined;
 
       const result = await this.incidentService.listIncidents(req.scope!, {
         page,
         limit,
         status,
+        monitorId,
       });
 
       res.json({
